@@ -1,4 +1,5 @@
 use std::num::NonZeroUsize;
+use std::ptr::NonNull;
 use std::{mem, ops, ptr};
 
 use once_cell::race::OnceNonZeroUsize;
@@ -45,11 +46,12 @@ impl IAllocator {
     #[inline]
     pub unsafe fn alloc_aligned<T>(&self, size: u32, alignment: u32) -> *mut T {
         unsafe {
-            let result = ((*self.0.vtable_).IAllocator_GetHandle)(
-                &self.0 as *const _ as *mut red::Memory::IAllocator,
-            );
-            let vault = vault_get(result);
-            vault_alloc_aligned(vault, size, alignment).unwrap_or(ptr::null_mut()) as _
+            crate::raw::root::red4ext_rs_allocator_alloc_aligned(
+                ptr::from_ref(&self.0),
+                size as u64,
+                alignment,
+            )
+            .cast()
         }
     }
 }
@@ -62,6 +64,13 @@ impl IAllocator {
 /// SDK: [memory pool](https://github.com/WopsS/RED4ext.SDK/blob/2216befc23924b46996a9335043aebb31ba6a757/include/RED4ext/Memory/Pool.hpp).
 #[derive(Debug)]
 pub struct PoolRef<T: Poolable>(*mut T);
+
+impl<T: Poolable> PoolRef<T> {
+    /// Takes ownership of a value allocated from its associated engine pool.
+    pub(super) unsafe fn from_raw(value: *mut T) -> Option<Self> {
+        NonNull::new(value).map(|value| Self(value.as_ptr()))
+    }
+}
 
 impl<T: Poolable> PoolRef<mem::MaybeUninit<T>> {
     #[inline]
@@ -162,11 +171,10 @@ unsafe fn pool_free<T: Poolable>(memory: *mut T) {
         size: 0,
     };
     unsafe {
-        let free = crate::fn_from_hash!(
-            Memory_Vault_Free,
-            unsafe extern "C" fn(*mut red::Memory::Vault, *mut AllocationResult)
+        crate::raw::root::red4ext_rs_vault_free(
+            T::Pool::vault().cast(),
+            std::ptr::from_mut(&mut alloc).cast(),
         );
-        free(T::Pool::vault(), &mut alloc);
     }
 }
 
@@ -185,7 +193,8 @@ pub trait Pool {
     fn vault() -> *mut red::Memory::Vault {
         Self::vault_cache()
             .get_or_try_init(|| {
-                NonZeroUsize::new(unsafe { vault_get(fnv1a32(Self::NAME)) as _ }).ok_or(())
+                NonZeroUsize::new(unsafe { vault_get(fnv1a32(Self::NAME.as_bytes())) as _ })
+                    .ok_or(())
             })
             .expect("should resolve vault")
             .get() as _
@@ -242,22 +251,6 @@ pub(super) unsafe fn vault_alloc(vault: *mut red::Memory::Vault, size: u32) -> O
             unsafe extern "C" fn(*mut red::Memory::Vault, *mut AllocationResult, u32)
         );
         alloc(vault, &mut result, size as _);
-    };
-    (!result.memory.is_null()).then_some(result.memory)
-}
-
-pub(super) unsafe fn vault_alloc_aligned(
-    vault: *mut red::Memory::Vault,
-    size: u32,
-    alignment: u32,
-) -> Option<VoidPtr> {
-    let mut result = AllocationResult::default();
-    unsafe {
-        let alloc_aligned = crate::fn_from_hash!(
-            Memory_Vault_AllocAligned,
-            unsafe extern "C" fn(*mut red::Memory::Vault, *mut AllocationResult, u32, u32)
-        );
-        alloc_aligned(vault, &mut result, size as _, alignment as _);
     };
     (!result.memory.is_null()).then_some(result.memory)
 }

@@ -103,7 +103,10 @@ impl<T: ScriptClass> Ref<T> {
         U: ScriptClass,
     {
         let inst = unsafe { (self.0.0.instance as *const ISerializable).as_ref() }?;
-        inst.is_a::<U>().then(|| unsafe { mem::transmute(self) })
+        inst.is_a::<U>().then(|| {
+            let this = mem::ManuallyDrop::new(self);
+            unsafe { ptr::read(ptr::from_ref(&this).cast::<Ref<U>>()) }
+        })
     }
 
     /// Returns whether the reference is null.
@@ -295,8 +298,7 @@ impl<T> BaseRef<T> {
             return;
         }
         unsafe {
-            let dec_weak = crate::fn_from_hash!(Handle_DecWeakRef, unsafe extern "C" fn(VoidPtr));
-            dec_weak(self as *mut _ as VoidPtr);
+            crate::raw::root::red4ext_rs_release_weak(std::ptr::from_mut(self).cast());
         }
     }
 
@@ -417,10 +419,10 @@ impl<'a, T: NativeRepr> ScriptRef<'a, T> {
         unsafe { self.0.ref_.as_ref() }
     }
 
-    /// Returns the type of the value being referenced.
+    /// Returns the type of the value being referenced, or `None` if undefined.
     #[inline]
-    pub fn inner_type(&self) -> &Type {
-        unsafe { &*(self.0.innerType.cast::<Type>()) }
+    pub fn inner_type(&self) -> Option<&Type> {
+        unsafe { self.0.innerType.cast::<Type>().as_ref() }
     }
 
     /// Returns whether the reference is defined.
