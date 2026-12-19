@@ -37,9 +37,11 @@ impl RttiSystem {
     #[inline]
     pub fn get<'a>() -> RwSpinLockReadGuard<'a, Self> {
         unsafe {
-            let rtti = red::CRTTISystem_Get();
-            let lock = ptr::NonNull::new_unchecked(&raw mut (*rtti).typesLock);
-            RwSpinLockReadGuard::new(lock, ptr::NonNull::new_unchecked(rtti.cast()))
+            let rtti = ptr::NonNull::new(red::CRTTISystem_Get())
+                .expect("CRTTISystem should be initialized");
+            let lock = ptr::NonNull::new(&raw mut (*rtti.as_ptr()).typesLock)
+                .expect("typesLock should not be null");
+            RwSpinLockReadGuard::new(lock, rtti.cast())
         }
     }
 
@@ -213,15 +215,10 @@ impl RttiSystem {
                 .map(|m| m.as_function())
         }
 
-        // split on bytes rather than str to avoid inefficient UTF-8 scanning LLVM fails to
-        // optimize away
-        let mut parts = full_name.as_bytes().split(|&c| c == b':');
-        let class = CName::from_bytes(parts.next()?);
-        parts.next()?; // skip the separator
-        let method = CName::from_bytes(parts.next()?);
-
-        self.get_function(CName::new(full_name))
-            .or_else(|| resolve_native(self, class, method))
+        self.get_function(CName::new(full_name)).or_else(|| {
+            let (class, method) = parse_static_method_name(full_name)?;
+            resolve_native(self, class, method)
+        })
     }
 
     /// Resolves a game-system context for a static scripted call on `class`.
@@ -230,7 +227,7 @@ impl RttiSystem {
     /// Returns `None` if either required class lookup fails; the returned reference
     /// can still be null. Requires a live game framework and game instance.
     pub fn resolve_static_context(&self, class: CName) -> Option<Ref<ScriptableSystem>> {
-        let game = GameEngine::get().game_instance();
+        let game = GameEngine::get()?.game_instance()?;
         let get_context = |class| Some(game.get_system(self.get_class(class)?.as_type()));
         let ctx = get_context(class)?;
         if ctx.is_null() {
@@ -261,9 +258,11 @@ impl RttiSystemMut {
     #[inline]
     pub fn get() -> RwSpinLockWriteGuard<'static, Self> {
         unsafe {
-            let rtti = red::CRTTISystem_Get();
-            let lock = ptr::NonNull::new_unchecked(&raw mut (*rtti).typesLock);
-            RwSpinLockWriteGuard::new(lock, ptr::NonNull::new_unchecked(rtti.cast()))
+            let rtti = ptr::NonNull::new(red::CRTTISystem_Get())
+                .expect("CRTTISystem should be initialized");
+            let lock = ptr::NonNull::new(&raw mut (*rtti.as_ptr()).typesLock)
+                .expect("typesLock should not be null");
+            RwSpinLockWriteGuard::new(lock, rtti.cast())
         }
     }
 
@@ -340,6 +339,14 @@ impl RttiSystemMut {
     fn vft(&self) -> &RttiSystemVft {
         unsafe { &*((*self.0.get())._base.vtable_ as *const RttiSystemVft) }
     }
+}
+
+pub(crate) fn parse_static_method_name(full_name: &str) -> Option<(CName, CName)> {
+    let (class, method) = full_name.split_once("::")?;
+    if class.is_empty() || method.is_empty() || method.starts_with(':') || method.contains("::") {
+        return None;
+    }
+    Some((CName::new(class), CName::new(method)))
 }
 
 #[repr(C)]
@@ -457,6 +464,26 @@ impl RttiRegistrator {
                     VoidFunctionPointerCallback::new(post_register),
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_static_method_name;
+    use crate::types::CName;
+
+    #[test]
+    fn parses_static_method_names() {
+        assert_eq!(
+            parse_static_method_name("PlayerPuppet::GetCriticalHealthThreshold;"),
+            Some((
+                CName::new("PlayerPuppet"),
+                CName::new("GetCriticalHealthThreshold;")
+            ))
+        );
+        for invalid in ["", "::B", "A::", "A:B", "A:B:C", "A::B::C", "A:::B"] {
+            assert_eq!(parse_static_method_name(invalid), None, "{invalid:?}");
         }
     }
 }

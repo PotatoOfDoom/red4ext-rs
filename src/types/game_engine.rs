@@ -1,5 +1,3 @@
-use std::mem;
-
 use super::{IScriptable, Ref, Type};
 use crate::class::{ScriptClass, class_kind};
 use crate::raw::root::RED4ext as red;
@@ -17,12 +15,13 @@ pub struct GameInstance(red::ScriptGameInstance);
 impl GameInstance {
     /// Wraps the current native game instance for use in REDscript calls.
     ///
-    /// Requires a live engine, game framework, and native game instance.
+    /// Returns `None` if the game engine, framework, or game instance is not available.
     #[inline]
-    pub fn new() -> Self {
-        Self(unsafe {
-            red::ScriptGameInstance::new(GameEngine::get().game_instance() as *const _ as *mut _)
-        })
+    pub fn new() -> Option<Self> {
+        let game = GameEngine::get()?.game_instance()?;
+        Some(Self(unsafe {
+            red::ScriptGameInstance::new(game as *const _ as *mut _)
+        }))
     }
 }
 
@@ -48,8 +47,9 @@ impl NativeGameInstance {
         if instance.is_null() {
             return Ref::default();
         }
-        let instance: &WeakRef<ScriptableSystem> =
-            unsafe { mem::transmute(&(*instance)._base.ref_) };
+        let instance: &WeakRef<ScriptableSystem> = unsafe {
+            &*std::ptr::from_ref(&(*instance)._base.ref_).cast::<WeakRef<ScriptableSystem>>()
+        };
         instance.clone().upgrade().unwrap_or_default()
     }
 
@@ -87,16 +87,19 @@ pub struct GameInstanceVft {
 pub struct GameEngine(red::CGameEngine);
 
 impl GameEngine {
-    /// Borrows the engine singleton, which must already be initialized and remain live.
-    pub fn get<'a>() -> &'a Self {
-        unsafe { &*(red::CGameEngine::Get() as *const GameEngine) }
+    /// Borrows the engine singleton, or returns `None` if it has not been initialized.
+    pub fn get() -> Option<&'static Self> {
+        unsafe { (red::CGameEngine::Get() as *const GameEngine).as_ref() }
     }
 
     /// Borrows the native game instance from the initialized game framework.
     ///
-    /// The framework and game instance must be live; this method does not check for null.
-    pub fn game_instance(&self) -> &NativeGameInstance {
-        unsafe { &*((*self.0.framework).gameInstance as *const NativeGameInstance) }
+    /// Returns `None` if the framework or game instance is null.
+    pub fn game_instance(&self) -> Option<&NativeGameInstance> {
+        if self.0.framework.is_null() {
+            return None;
+        }
+        unsafe { ((*self.0.framework).gameInstance as *const NativeGameInstance).as_ref() }
     }
 }
 
@@ -114,7 +117,7 @@ unsafe impl ScriptClass for ScriptableSystem {
 
 impl AsRef<IScriptable> for ScriptableSystem {
     fn as_ref(&self) -> &IScriptable {
-        unsafe { mem::transmute(&self.0._base._base) }
+        unsafe { &*std::ptr::from_ref(&self.0._base._base).cast::<IScriptable>() }
     }
 }
 
@@ -134,13 +137,13 @@ impl IUpdatableSystem {
     #[inline]
     /// Borrows the system's native virtual table.
     pub fn vft(&self) -> &IUpdatableSystemVft {
-        unsafe { mem::transmute::<&IScriptableVft, &IUpdatableSystemVft>(self.0.vft()) }
+        unsafe { &*std::ptr::from_ref(self.0.vft()).cast::<IUpdatableSystemVft>() }
     }
 }
 
 impl AsRef<IScriptable> for IUpdatableSystem {
     fn as_ref(&self) -> &IScriptable {
-        unsafe { mem::transmute(&self.0) }
+        &self.0
     }
 }
 
@@ -163,13 +166,13 @@ impl IGameSystem {
     #[inline]
     /// Borrows the system's native virtual table.
     pub fn vft(&self) -> &IGameSystemVft {
-        unsafe { mem::transmute::<&IUpdatableSystemVft, &IGameSystemVft>(self.base.vft()) }
+        unsafe { &*std::ptr::from_ref(self.base.vft()).cast::<IGameSystemVft>() }
     }
 }
 
 impl AsRef<IScriptable> for IGameSystem {
     fn as_ref(&self) -> &IScriptable {
-        unsafe { mem::transmute(&self.base.0) }
+        self.base.as_ref()
     }
 }
 
@@ -208,10 +211,19 @@ pub struct IGameSystemVft {
 
 #[cfg(test)]
 mod tests {
-    use super::NativeGameInstance;
+    use super::*;
 
     #[test]
     fn native_game_instance_is_non_owning() {
         assert!(!std::mem::needs_drop::<NativeGameInstance>());
+    }
+
+    #[test]
+    fn null_framework_returns_none() {
+        let engine = GameEngine(red::CGameEngine {
+            framework: std::ptr::null_mut(),
+            ..Default::default()
+        });
+        assert!(engine.game_instance().is_none());
     }
 }
