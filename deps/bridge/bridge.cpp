@@ -1,10 +1,13 @@
 #include "bridge.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <memory>
 #include <type_traits>
 
+#include <RED4ext/Memory/Vault.hpp>
 #include <RED4ext/ResourceReference.hpp>
+#include <RED4ext/Scripting/Functions.hpp>
 
 namespace
 {
@@ -34,4 +37,35 @@ static_assert(offsetof(ErasedToken, self) == offsetof(DerivedToken, self));
 extern "C" void red4ext_rs_destroy_resource_ref(void* resource_ref) noexcept
 {
     std::destroy_at(static_cast<ErasedResourceRef*>(resource_ref));
+}
+
+extern "C" void red4ext_rs_release_weak(void* reference) noexcept
+{
+    // Only the shared control block is accessed during a weak release.
+    static_assert(sizeof(RED4ext::WeakPtr<void>) == 0x10);
+    std::destroy_at(static_cast<RED4ext::WeakPtr<void>*>(reference));
+}
+
+extern "C" void red4ext_rs_vault_free(void* vault, void* allocation) noexcept
+{
+    static_cast<RED4ext::Memory::Vault*>(vault)->Free(*static_cast<RED4ext::Memory::AllocationResult*>(allocation));
+}
+
+extern "C" void* red4ext_rs_create_global(const char* full_name, const char* short_name, void* handler) noexcept
+{
+    return RED4ext::CGlobalFunction::Create(full_name, short_name,
+                                          reinterpret_cast<RED4ext::NativeFunction<void*>>(handler));
+}
+
+extern "C" void* red4ext_rs_create_static(void* parent, const char* full_name, const char* short_name,
+                                         void* handler, unsigned flags) noexcept
+{
+    return RED4ext::CClassStaticFunction::Create(static_cast<RED4ext::CClass*>(parent), full_name, short_name,
+                                               reinterpret_cast<RED4ext::NativeFunction<void*>>(handler),
+                                               std::bit_cast<RED4ext::CBaseFunction::Flags>(flags));
+}
+
+extern "C" const void* red4ext_rs_class_of(const void* instance) noexcept
+{
+    return const_cast<RED4ext::ISerializable*>(static_cast<const RED4ext::ISerializable*>(instance))->GetType();
 }

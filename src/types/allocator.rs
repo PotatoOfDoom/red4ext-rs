@@ -1,4 +1,5 @@
 use std::num::NonZeroUsize;
+use std::ptr::NonNull;
 use std::{mem, ops, ptr};
 
 use once_cell::race::OnceNonZeroUsize;
@@ -62,6 +63,13 @@ impl IAllocator {
 /// SDK: [memory pool](https://github.com/WopsS/RED4ext.SDK/blob/2216befc23924b46996a9335043aebb31ba6a757/include/RED4ext/Memory/Pool.hpp).
 #[derive(Debug)]
 pub struct PoolRef<T: Poolable>(*mut T);
+
+impl<T: Poolable> PoolRef<T> {
+    /// Takes ownership of a value allocated from its associated engine pool.
+    pub(super) unsafe fn from_raw(value: *mut T) -> Option<Self> {
+        NonNull::new(value).map(|value| Self(value.as_ptr()))
+    }
+}
 
 impl<T: Poolable> PoolRef<mem::MaybeUninit<T>> {
     #[inline]
@@ -162,11 +170,10 @@ unsafe fn pool_free<T: Poolable>(memory: *mut T) {
         size: 0,
     };
     unsafe {
-        let free = crate::fn_from_hash!(
-            Memory_Vault_Free,
-            unsafe extern "C" fn(*mut red::Memory::Vault, *mut AllocationResult)
+        crate::raw::root::red4ext_rs_vault_free(
+            T::Pool::vault().cast(),
+            std::ptr::from_mut(&mut alloc).cast(),
         );
-        free(T::Pool::vault(), &mut alloc);
     }
 }
 

@@ -1152,24 +1152,19 @@ impl GlobalFunction {
         handler: FunctionHandler<IScriptable, R>,
         flags: FunctionFlags,
     ) -> PoolRef<Self> {
-        let mut func = GlobalFunction::alloc().expect("should allocate a GlobalFunction");
-        let full_name = CNamePool::add_cstr(full_name);
-        let short_name = CNamePool::add_cstr(short_name);
-
-        Self::ctor(func.as_mut_ptr(), full_name, short_name, handler as _);
-        let mut func = unsafe { func.assume_init() };
+        let mut func: PoolRef<Self> = unsafe {
+            PoolRef::from_raw(
+                crate::raw::root::red4ext_rs_create_global(
+                    full_name.as_ptr(),
+                    short_name.as_ptr(),
+                    handler as VoidPtr,
+                )
+                .cast(),
+            )
+        }
+        .expect("should allocate a GlobalFunction");
         func.as_function_mut().set_flags(flags);
         func
-    }
-
-    fn ctor(ptr: *mut Self, full_name: CName, short_name: CName, handler: VoidPtr) {
-        unsafe {
-            let ctor = crate::fn_from_hash!(
-                CGlobalFunction_ctor,
-                unsafe extern "C" fn(*mut GlobalFunction, CName, CName, VoidPtr)
-            );
-            ctor(ptr, full_name, short_name, handler);
-        };
     }
 
     /// Borrows the shared function metadata.
@@ -1299,43 +1294,19 @@ impl StaticMethod {
         handler: FunctionHandler<IScriptable, R>,
         flags: FunctionFlags,
     ) -> PoolRef<Self> {
-        let mut func = StaticMethod::alloc().expect("should allocate a StaticMethod");
-        let full_name = CNamePool::add_cstr(full_name);
-        let short_name = CNamePool::add_cstr(short_name);
-
-        Self::ctor(
-            func.as_mut_ptr(),
-            class,
-            full_name,
-            short_name,
-            handler as _,
-            flags,
-        );
-        unsafe { func.assume_init() }
-    }
-
-    fn ctor(
-        ptr: *mut Self,
-        class: *const Class,
-        full_name: CName,
-        short_name: CName,
-        handler: VoidPtr,
-        flags: FunctionFlags,
-    ) {
         unsafe {
-            let ctor = crate::fn_from_hash!(
-                CClassStaticFunction_ctor,
-                unsafe extern "C" fn(
-                    *mut StaticMethod,
-                    *const Class,
-                    CName,
-                    CName,
-                    VoidPtr,
-                    red::CBaseFunction_Flags,
+            PoolRef::from_raw(
+                crate::raw::root::red4ext_rs_create_static(
+                    ptr::from_ref(class).cast_mut().cast(),
+                    full_name.as_ptr(),
+                    short_name.as_ptr(),
+                    handler as VoidPtr,
+                    mem::transmute::<red::CBaseFunction_Flags, u32>(flags.0),
                 )
-            );
-            ctor(ptr, class, full_name, short_name, handler, flags.0);
-        };
+                .cast(),
+            )
+        }
+        .expect("should allocate a StaticMethod")
     }
 
     /// Borrows the shared function metadata.
@@ -1701,9 +1672,7 @@ impl ISerializable {
     #[inline]
     pub fn class(&self) -> &Class {
         unsafe {
-            &*(((*self.0.vtable_).ISerializable_GetType)(
-                (&self.0) as *const _ as *mut red::ISerializable,
-            ) as *const Class)
+            &*crate::raw::root::red4ext_rs_class_of(ptr::from_ref(self).cast()).cast::<Class>()
         }
     }
 

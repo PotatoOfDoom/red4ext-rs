@@ -295,8 +295,7 @@ impl<T> BaseRef<T> {
             return;
         }
         unsafe {
-            let dec_weak = crate::fn_from_hash!(Handle_DecWeakRef, unsafe extern "C" fn(VoidPtr));
-            dec_weak(self as *mut _ as VoidPtr);
+            crate::raw::root::red4ext_rs_release_weak(std::ptr::from_mut(self).cast());
         }
     }
 

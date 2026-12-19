@@ -15,7 +15,7 @@ impl LocalizationString {
     /// Returns the stored text length in bytes, excluding the terminating NUL.
     #[inline]
     pub fn len(&self) -> usize {
-        (self.0.unk08.length & 0x3FFF_FFFF) as usize
+        self.0.unk08.length() as usize
     }
 
     /// Returns whether the stored text has zero length.
@@ -55,9 +55,12 @@ mod tests {
             // Inspect metadata only; the synthetic CString must never be destroyed.
             let mut value =
                 std::mem::ManuallyDrop::new(LocalizationString(unsafe { std::mem::zeroed() }));
-            value.0.unk08.length = flags | 17;
+            // The final word of CString's inline storage is followed by 30 length bits
+            // and the two storage bits. Write both without constructing an invalid enum.
+            let metadata = std::ptr::from_mut(&mut value.0.unk08).cast::<u8>();
+            unsafe { metadata.add(0x14).cast::<u32>().write_unaligned(flags | 17) };
             assert_eq!(value.len(), 17);
-            value.0.unk08.length = flags;
+            unsafe { metadata.add(0x14).cast::<u32>().write_unaligned(flags) };
             assert!(value.is_empty());
         }
     }
