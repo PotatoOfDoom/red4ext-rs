@@ -36,8 +36,12 @@ jobs:
       - name: Install LLVM ${{ env.LLVM_VERSION }}
         shell: pwsh
         run: |
-          choco upgrade llvm --version=${{ env.LLVM_VERSION }} --allow-downgrade -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            choco upgrade llvm --version=${{ env.LLVM_VERSION }} --allow-downgrade -y --no-progress
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { exit $LASTEXITCODE }
+            Start-Sleep -Seconds (5 * $attempt)
+          }
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
 
       - uses: Swatinem/rust-cache@v2

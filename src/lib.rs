@@ -208,7 +208,7 @@ where
     P: Plugin + 'static,
 {
     fn env() -> &'static SdkEnv {
-        *plugin_envs()
+        plugin_envs()
             .lock()
             .expect("plugin environment registry poisoned")
             .get(&TypeId::of::<P>())
